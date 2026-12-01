@@ -809,7 +809,7 @@ def queue_is_clear(cfg: dict, st: dict, tid: str) -> bool:
     return True
 
 
-def do_resume(cfg: dict, st: dict, snap: dict, kind: str) -> bool:
+def do_resume(cfg: dict, st: dict, snap: dict, kind: str, *, preflight=None) -> bool:
     """Send exactly one continuation to the armed thread. Caller holds the state lock."""
     tid = st["thread_id"]
     if has_outstanding_submission(st):
@@ -840,9 +840,19 @@ def do_resume(cfg: dict, st: dict, snap: dict, kind: str) -> bool:
     ledger[key] = {**st["unresolved_submission"], "phase": "sending"}
     # Persist before any side effect; an interrupted attempt must never be retried blindly.
     save_state(st)
-    # shortcut: an open lock file does not prove idle state; upgrade when native preflight is available.
-    load_note = ensure_loaded(cfg, tid)
-    if not queue_is_clear(cfg, st, tid):
+    # Loading and preflight cannot submit a turn. Only release this claim on
+    # this side of the goal/queue mutation boundary, never after an uncertain send.
+    try:
+        load_note = ensure_loaded(cfg, tid)
+        cleared = queue_is_clear(cfg, st, tid) and (preflight is None or preflight())
+    except Exception:
+        st["phase"] = previous_phase
+        st.pop("unresolved_submission")
+        del ledger[key]
+        add_event(st, "preflight_deferred", "pre-send check failed; nothing submitted")
+        save_state(st)
+        raise
+    if not cleared:
         st["phase"] = previous_phase
         st.pop("unresolved_submission")
         del ledger[key]
@@ -1065,6 +1075,8 @@ def tick(cfg: dict, caf: Caffeinate) -> float:
 
 
 def run_daemon() -> int:
+    if (APP_DIR / "bin/managed_watch.py").is_file():
+        raise SystemExit("A managed watch is installed; refusing to start a second scheduler.")
     setup_logging(daemon=True)
     APP_DIR.mkdir(parents=True, exist_ok=True)
     pid_f = open(APP_DIR / "daemon.lock", "a")
@@ -1369,7 +1381,20 @@ def cmd_doctor(cfg, args):
         ok = ok and good
         print("%s %s" % ("✓" if good else "✗", text))
     line(os.path.exists(cfg["codex_cli"]), "Codex CLI: %s" % cfg["codex_cli"])
-    line(daemon_pid() is not None, "daemon running (launchd label %s)" % LABEL)
+    if (APP_DIR / "bin/managed_watch.py").is_file():
+        loaded = subprocess.run(["/bin/launchctl", "print", "gui/%d/%s" % (os.getuid(), LABEL)],
+                                capture_output=True, timeout=5).returncode == 0
+        try:
+            health = json.loads((APP_DIR / "watch-health.json").read_text())
+            fresh = 0 <= now() - health["checked_at"] < 180
+        except (OSError, ValueError, KeyError, TypeError):
+            health, fresh = {}, False
+        status = health.get("status", "unknown")
+        line(loaded and fresh, "managed scheduler loaded with recent scan")
+        line(fresh and status in {"awaiting_completion", "awaiting_receipt", "waiting_for_trigger",
+             "waiting_for_quota", "no_eligible_failure", "queued_once", "spacing"}, "managed watch: %s" % status)
+    else:
+        line(daemon_pid() is not None, "daemon running (launchd label %s)" % LABEL)
     try:
         line(codex_app_running(cfg), "Codex Desktop app-server running (not required; opened when needed)")
     except AppServerError:

@@ -8,6 +8,11 @@ LOG_DIR="$HOME/Library/Logs/CodexAutoResume"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 cd "$(dirname "$0")"
 
+if [ -f "$APP_DIR/bin/managed_watch.py" ]; then
+  echo "A managed watch is installed. Update that deployment; keeping its LaunchAgent unchanged." >&2
+  exit 1
+fi
+
 if [ ! -x /usr/bin/python3 ]; then
   echo "codex-auto-resume needs /usr/bin/python3: run 'xcode-select --install' first." >&2
   exit 1

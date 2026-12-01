@@ -82,6 +82,10 @@ launchd agent (`local.codex-auto-resume`) that runs its background loop. It also
 `codex-auto-resume` command into `/opt/homebrew/bin` or `/usr/local/bin` if one of them is
 writable, then runs `codex-auto-resume doctor`. Run it again to update.
 
+For a managed installation with a separate `bin/managed_watch.py` scheduler, use
+its deployment procedure instead. The standalone installer and daemon refuse to
+replace that scheduler; doctor checks its launchd registration and scan health.
+
 To remove it:
 
 ```sh

@@ -18,6 +18,31 @@ loader.exec_module(app)
 
 
 class SubmissionSafetyTests(unittest.TestCase):
+    def test_preflight_exception_does_not_leave_phantom_send(self):
+        def timeout():
+            raise TimeoutError()
+        with mock.patch.object(app, "pending_queue_items", return_value=[]), \
+             mock.patch.object(app, "ensure_loaded", return_value="loaded"), \
+             mock.patch.object(app, "codex_queue") as send, self.assertRaises(TimeoutError):
+            with app.mutate_state() as state:
+                app.do_resume(self.cfg, state, self.snap, "after_limit", preflight=timeout)
+        send.assert_not_called()
+        self.assertFalse(app.has_outstanding_submission(app.load_state()))
+        self.assertFalse(app.load_state()["submission_ledger"])
+
+    def test_final_preflight_can_veto_after_loading(self):
+        with mock.patch.object(app, "pending_queue_items", return_value=[]), \
+             mock.patch.object(app, "ensure_loaded", return_value="loaded") as load, \
+             mock.patch.object(app, "codex_queue") as send:
+            def veto():
+                load.assert_called_once()
+                return False
+            with app.mutate_state() as state:
+                self.assertFalse(app.do_resume(self.cfg, state, self.snap, "after_limit", preflight=veto))
+            send.assert_not_called()
+            self.assertFalse(app.has_outstanding_submission(app.load_state()))
+            self.assertFalse(app.load_state()["submission_ledger"])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
