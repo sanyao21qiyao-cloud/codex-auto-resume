@@ -844,7 +844,7 @@ def do_resume(cfg: dict, st: dict, snap: dict, kind: str, *, preflight=None) -> 
     # this side of the goal/queue mutation boundary, never after an uncertain send.
     try:
         load_note = ensure_loaded(cfg, tid)
-        cleared = queue_is_clear(cfg, st, tid) and (preflight is None or preflight())
+        cleared = (preflight is None or preflight()) and queue_is_clear(cfg, st, tid)
     except Exception:
         st["phase"] = previous_phase
         st.pop("unresolved_submission")

@@ -18,6 +18,19 @@ loader.exec_module(app)
 
 
 class SubmissionSafetyTests(unittest.TestCase):
+    def test_user_message_arriving_during_preflight_keeps_priority(self):
+        pending = []
+        def inspect():
+            pending.append("user-message")
+            return True
+        with mock.patch.object(app, "pending_queue_items", side_effect=lambda *_: list(pending)), \
+             mock.patch.object(app, "ensure_loaded", return_value="loaded"), \
+             mock.patch.object(app, "codex_queue") as send:
+            with app.mutate_state() as state:
+                self.assertFalse(app.do_resume(self.cfg, state, self.snap, "after_limit", preflight=inspect))
+            send.assert_not_called()
+            self.assertFalse(app.has_outstanding_submission(app.load_state()))
+
     def test_preflight_exception_does_not_leave_phantom_send(self):
         def timeout():
             raise TimeoutError()
